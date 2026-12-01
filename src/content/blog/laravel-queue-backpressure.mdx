@@ -2,11 +2,11 @@
 title: "Queue Backpressure in Laravel: When Depth Spikes"
 description: "Your queue depth is climbing, jobs time out, and retries make it worse. See how backpressure builds in Laravel queues, why it cascades, and how to respond."
 date: 2026-04-07
-updated: 2026-11-17
+updated: 2026-12-01
 tags: ["laravel", "queues", "performance"]
 ---
 
-It starts slowly. Queue depth goes from 50 to 200. Processing time per job increases from 500ms to 3 seconds. Jobs start hitting their timeout limit. Failed jobs get retried, adding to the queue. Depth climbs to 2,000. Workers are fully saturated. New jobs wait 15 minutes before a worker even picks them up. Customers notice.
+A nightly `php artisan import:orders` dispatches about 40,000 jobs to the `redis` queue between 02:00 and 02:30, roughly 1,300 a minute. On a normal night workers drain 1,400 a minute, depth never passes 500, and the import is done by 02:40. Then the pricing API that every job calls starts answering in 4 seconds instead of 200ms. Drain drops to 600 a minute while dispatch does not change, so depth grows about 700 jobs a minute and passes 20,000 before the last job is even queued.
 
 This is backpressure: the queue is receiving work faster than workers can process it. In Laravel's queue system, backpressure doesn't produce a clean error. It manifests as growing latency, cascading timeouts, and retry storms.
 

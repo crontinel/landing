@@ -2,12 +2,14 @@
 title: "Monitoring Prometheus Metrics in Laravel Production"
 description: "Laravel apps that expose Prometheus metrics often miss cron and queue failures. Pair Prometheus with targeted cron monitoring so nothing slips through."
 date: 2026-07-25
-updated: 2026-11-17
+updated: 2026-12-01
 ---
 
-You set up Prometheus to collect metrics from your Laravel application. Grafana dashboards show request rates, memory usage, and response times. The team feels good about observability. Then a scheduled report stops generating at 3 AM, a queue worker silently dies, and nobody notices until a customer complains about missing data the next morning.
+Take one command from a real Laravel app: `php artisan reports:daily`, scheduled at 03:00 in `routes/console.php`. It generates a CSV, pushes a counter to Redis, and exits. One night the scheduler stops picking it up. The counter stops moving. Grafana draws a flat line, and a flat line is what a quiet week looks like too, so nobody notices until a customer asks where Monday's report went.
 
-Prometheus is excellent at collecting numeric time-series data from applications that actively expose metrics. But cron jobs, scheduled tasks, and queue workers are not HTTP endpoints. They run in separate processes, on separate timelines, and most of them never expose a `/metrics` endpoint at all. A Prometheus scrape only catches what a process publishes during its brief execution window. If a cron job runs for two seconds every six hours, you need the scrape to land in that exact two-second window to see anything. Miss it, and Prometheus has no data point to report.
+Two things are missing in that picture. First, the alert rule. A rule like `rate(reports_generated_total[5m]) == 0` only fires if the series exists and the scrape window lands right; the rule you actually need is `time() - last_success_timestamp_seconds{job="reports_daily"} > 90000`, and that gauge has to be written by your code on every successful run. Second, the instrumentation. Prometheus reports what a process publishes. A job that never started publishes nothing, and Prometheus treats missing data as an absence, not a failure.
+
+Prometheus is excellent at collecting numeric time-series data from applications that actively expose metrics. But cron jobs, scheduled tasks, and queue workers are not HTTP endpoints. They run in separate processes, on separate timelines, and most of them never expose a `/metrics` endpoint at all. A Prometheus scrape only catches what a process writes during its brief execution window. If a job runs for two seconds every six hours, either the job pushes a sample into Redis or the scrape has nothing to find. Miss it, and Prometheus has no data point to report.
 
 ## How Prometheus and Laravel actually work together
 
