@@ -1,4 +1,4 @@
-# Crontinel Landing - CLAUDE.md
+# Crontinel Landing
 
 > **This is the landing page repo only** (`crontinel.com`).
 > Do not reference or modify the OSS package (`crontinel`) or SaaS app (`crontinel-app`) from here.
