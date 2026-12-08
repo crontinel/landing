@@ -185,6 +185,7 @@
 - [Crontinel vs Healthchecks.io: Beyond Dead-Man Checks](https://crontinel.com/vs/crontinel-vs-healthchecks-io/): Healthchecks.io is a dead-man switch for cron jobs. Crontinel goes deeper: queue depth, Horizon supervisor state, and failed job rates, with no pings required.
 - [Crontinel vs LambdaTest: Testing vs Job Monitoring](https://crontinel.com/vs/crontinel-vs-lambdatest/): LambdaTest runs your test suite in the cloud. Crontinel monitors whether your production jobs are running. Here's the difference and when you need both.
 - [Crontinel vs Pingdom: Which is better for uptime monitoring?](https://crontinel.com/vs/crontinel-vs-pingdom/): Compare Crontinel and Pingdom on uptime monitoring, alerting, reliability, setup, and team fit, so you can choose the right tool for your team.
+- [Crontinel vs Sentry Crons: Missed Runs vs Missing Work](https://crontinel.com/vs/crontinel-vs-sentry-crons/): Sentry Crons catches jobs that miss, fail or time out. Crontinel also flags a job that exits 0 after processing nothing. Compare how each works and when to use which.
 - [Crontinel vs thenping.me: Active Laravel Alternative](https://crontinel.com/vs/crontinel-vs-thenping/): thenping.me was a Laravel-native cron monitoring tool, archived in January 2025. Crontinel is actively maintained, with Horizon and queue monitoring added.
 - [Crontinel vs UptimeRobot for Modern Monitoring Teams](https://crontinel.com/vs/crontinel-vs-uptimerobot/): Compare Crontinel and UptimeRobot for uptime monitoring, cron monitoring, alerting, and modern team workflows.
 
