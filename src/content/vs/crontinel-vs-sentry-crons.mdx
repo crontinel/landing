@@ -1,0 +1,103 @@
+---
+title: "Crontinel vs Sentry Crons: Missed Runs vs Missing Work"
+description: "Sentry Crons catches jobs that miss, fail or time out. Crontinel also flags a job that exits 0 after processing nothing. Compare how each works and when to use which."
+competitor: "Sentry Crons"
+date: 2026-12-04
+---
+
+Sentry Crons is cron monitoring inside Sentry. If your team already tracks errors in Sentry, it puts missed and failed scheduled jobs in the same place, and that is a real advantage.
+
+The question this page answers is narrower: what happens when a job runs on time, exits 0, and did none of its work? That is the case Crontinel is built around.
+
+## What Sentry Crons does
+
+Per Sentry's documentation, you define a monitor with a schedule (a five-field crontab or an interval), an optional grace period (`checkin_margin`) and an optional `max_runtime`. Your job sends check-ins with a status of `in_progress`, `ok` or `error`.
+
+Sentry detects three problems:
+
+- **Missed:** no check-in arrived within the expected window plus the grace period.
+- **Timed out:** a start check-in arrived but no final check-in followed.
+- **Failed:** the job reported `error`, or ran longer than `max_runtime`.
+
+A missed run, a max-runtime failure or a reported failure creates an error event tagged with the monitor. You route it with an alert rule filtered on the monitor, and Sentry can send it to the notification and ticketing integrations you already use. Thresholds (`failure_issue_threshold` and `recovery_threshold`) control how many consecutive failures open an issue and how many healthy runs close it.
+
+For Laravel, the SDK adds `->sentryMonitor()` to a scheduled task. Sentry's docs say it covers a task that does not start when expected, fails with a runtime error, or exceeds its maximum runtime.
+
+## The gap: a job that finishes and does nothing
+
+A scheduled sync can start on time, connect to an empty source, process zero records and exit 0. A check-in with status `ok` is accurate, and the monitor stays green.
+
+Sentry's documented check-in fields are the status, an optional check-in id, the environment and the monitor configuration. The docs do not describe a record count or other outcome data on a check-in, so a rule like "the nightly invoice job must process at least one invoice" is not something the documented check-in expresses.
+
+Crontinel treats the process result and the business result as two separate things. The receipt carries the status, the exit code and outcome metrics such as `processed_records`. Crontinel evaluates the outcome on its servers, opens an incident when the result is wrong or missing, and resolves it when a later receipt looks healthy.
+
+```bash
+curl -X POST "$CRONTINEL_API_URL/api/v1/ingest/cron" \
+  -H "Authorization: Bearer $CRONTINEL_INGEST_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"request_key":"run-1","command":"reports:generate","status":"completed","exit_code":0,"outcomes":{"metrics":{"processed_records":0}}}'
+```
+
+Here the exit code is 0 and `processed_records` is 0. This is the run Crontinel alerts on.
+
+## Laravel queues and Horizon
+
+Sentry's Laravel cron documentation describes scheduled tasks. It does not state queue depth or Horizon supervisor state as part of cron monitoring.
+
+The optional Crontinel Laravel package attaches the receipt from the scheduler and can add queue depth, failed count and oldest job age per queue, plus Horizon status per supervisor, paused detection and failed jobs per minute. The package is optional. Any runtime that can make an HTTP request can send the same receipt.
+
+## Feature comparison
+
+| Capability | Crontinel | Sentry Crons |
+|---|---|---|
+| Missed run detection | Yes | Yes |
+| Timed-out and max-runtime failures | Yes | Yes |
+| Exit 0 with zero records processed | Yes, through outcome rules | Not described in the docs |
+| Outcome metrics on a check-in | Yes (`outcomes.metrics`) | Not described in the docs |
+| Queue depth and oldest job age | Yes, with the Laravel package | Not stated in the cron docs |
+| Horizon supervisor and paused detection | Yes, with the Laravel package | Not stated in the cron docs |
+| Works from any runtime over HTTP | Yes | Yes (HTTP check-ins and SDKs) |
+| Exceptions and stack traces next to the monitor | No | Yes |
+| Email failure and recovery alerts | Yes | Yes, through alert rules |
+| Slack and webhooks | Planned for paid tiers | Yes, through integrations |
+| Per-task instrumentation | One HTTP receipt, or the Laravel package for the scheduler | One check-in per job, or `->sentryMonitor()` per Laravel task |
+
+## When Sentry Crons is the right choice
+
+Sentry Crons is a good fit when:
+
+- Your team already works in Sentry and wants missed jobs next to the errors they cause
+- Errors thrown during a job's run are the main thing you need to see
+- You rely on Sentry's alert rules, ownership and integrations for routing
+
+## When Crontinel fits better
+
+Choose Crontinel when:
+
+- A job can succeed technically and still produce nothing, such as an empty export or a sync that moved no records
+- You want alerts that rest on what the job accomplished, not only on whether it checked in
+- You run Laravel with Horizon and want queue depth and supervisor state alongside schedules
+- You want detection that keeps working when your own scheduler or host dies, because the evaluation happens on hosted servers
+
+Many teams use both. Sentry shows why a job threw an error. Crontinel shows that a job completed and the work did not happen.
+
+## Pricing
+
+Crontinel has a Free plan: one connected app, five monitors per app and seven days of cron run and monitor event history. Paid tiers are still under review. See the [pricing page](/pricing/) for current details. For Sentry's plans, check Sentry's own pricing page.
+
+## FAQ
+
+### Does Sentry Crons detect a job that exits 0 but processes nothing?
+Sentry's documentation describes missed, timed-out and failed check-ins. It does not describe checking how much work a job did, so a job that checks in as `ok` after processing nothing looks healthy to a monitor that only has the status.
+
+### Can Crontinel replace Sentry?
+No. Crontinel monitors the outcome of scheduled and background work. It does not replace error tracking, traces or performance monitoring.
+
+### Can I run Crontinel and Sentry Crons together?
+Yes. They answer different questions. Sentry tells you a job raised an error. Crontinel tells you a job finished without doing its work.
+
+### Do I need Laravel to use Crontinel?
+No. Any runtime that can make an HTTP request can send a receipt, including curl, Node, Python, Sidekiq and GitHub Actions. The Laravel package is an optional deep integration for the scheduler, queue depth and Horizon.
+
+### How do I try it?
+Create an app in the dashboard, send a receipt with `processed_records` set to 0, confirm the outcome alert fires, then send a later non-zero count and confirm it recovers.
