@@ -1,0 +1,148 @@
+---
+title: "Cron Job Exited 0 but Did Nothing: How to Detect It"
+description: "A cron job can exit 0 after processing zero records, and every status check stays green. Why it happens, and how to catch it with an outcome check on any runtime."
+date: 2026-12-04
+tags: ["cron", "monitoring", "outcome"]
+---
+
+Your nightly sync ran at 02:00. The process started, finished and exited 0. The scheduler logged success. Your heartbeat monitor got its ping on time.
+
+It also processed zero records, and nobody found out for three weeks.
+
+This is the failure most cron monitoring cannot see, because every signal it watches is true. The job did run. It did exit cleanly. It just did no work.
+
+## How a job exits 0 and does nothing
+
+The process result and the business result are different things. Exit 0 means the process did not crash. It says nothing about whether the job accomplished anything. Common ways the two come apart:
+
+- **An empty source.** The job queries an export, a table or an API, gets an empty list, and treats "nothing to do" as success.
+- **Expired or wrong credentials.** An API that returns 200 with an empty page, or a read-only replica pointed at the wrong database, looks like a quiet night.
+- **A filter that changed.** A deploy alters a query or a date window, and the job now matches no rows.
+- **A caught exception.** The command catches an error, logs it and returns success, so the scheduler never records a failure.
+- **A wrong environment.** The job runs against staging data, or against an account that was archived.
+
+In each case the job finishes quickly and cleanly. A dashboard that depends on its output goes stale. Customers notice before you do.
+
+## Why the usual monitors stay green
+
+Most cron monitoring answers one of three questions:
+
+1. **Did the job check in?** A dead-man switch or heartbeat. It fires when a ping is missing. A job that ran and did nothing still pings.
+2. **Did the job exit 0?** Exit code or scheduler success. A job that handled an empty result reports success.
+3. **Did the job throw an error?** Error tracking. Nothing was thrown.
+
+All three answers are "yes, fine", and all three are correct. The question none of them asks is the one you care about: did the job do the work it exists to do?
+
+## The fix: send what the job accomplished
+
+An outcome check adds one number to the signal you already have. The job reports how many records it processed, and a rule says whether that is acceptable.
+
+Crontinel does this with a single HTTP receipt sent when the job finishes. The receipt carries the status, the exit code and an outcome metric, `processed_records`. Crontinel evaluates the outcome on its own servers, opens an incident when the result is wrong or missing, and resolves it when a later receipt looks healthy. Because evaluation is hosted, an alert still fires if the host or scheduler running your job dies.
+
+Here is a run that exited 0 and processed nothing:
+
+```bash
+curl -X POST "https://app.crontinel.com/api/v1/ingest/cron" \
+  -H "Authorization: Bearer $CRONTINEL_INGEST_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "request_key": "reports-generate-2026-12-04",
+    "command": "reports:generate",
+    "status": "completed",
+    "exit_code": 0,
+    "started_at": "2026-12-04T02:00:00Z",
+    "finished_at": "2026-12-04T02:00:05Z",
+    "outcomes": { "metrics": { "processed_records": 0 } }
+  }'
+```
+
+The exit code is 0 and the status is `completed`. With an outcome rule that requires work, `processed_records: 0` fails it, and an incident opens. The `request_key` makes the call safe to retry.
+
+## Add it to a real job
+
+Wrap the job, capture the count it measured, and send the receipt. Two rules matter more than the syntax.
+
+**Never let monitoring break the job.** If the receipt fails to send, the business job must still succeed or fail on its own merits. In shell, end the call with `|| true`. In other languages, catch the error.
+
+**Report the real count, or omit it.** Zero is a real answer, so send it. If the job does not measure a count, leave `outcomes` out. A made-up healthy number defeats the check.
+
+```bash
+#!/usr/bin/env bash
+set -uo pipefail
+
+STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+RECORDS=$(/usr/local/bin/sync-orders)   # prints how many records it handled
+EXIT_CODE=$?
+FINISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+RECORDS="${RECORDS:-0}"
+STATUS="completed"
+[ "$EXIT_CODE" -ne 0 ] && STATUS="failed"
+
+curl -fsS --retry 3 -X POST "https://app.crontinel.com/api/v1/ingest/cron" \
+  -H "Authorization: Bearer $CRONTINEL_INGEST_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{\"request_key\":\"sync-orders-$(date -u +%Y%m%dT%H%M%SZ)-$$\",\"command\":\"sync:orders\",\"status\":\"$STATUS\",\"exit_code\":$EXIT_CODE,\"started_at\":\"$STARTED_AT\",\"finished_at\":\"$FINISHED_AT\",\"outcomes\":{\"metrics\":{\"processed_records\":$RECORDS}}}" \
+  > /dev/null || true
+
+exit "$EXIT_CODE"
+```
+
+The same body works from Node:
+
+```js
+try {
+  await fetch("https://app.crontinel.com/api/v1/ingest/cron", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.CRONTINEL_INGEST_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      request_key: `sync-orders-${Date.now()}`,
+      command: "sync:orders",
+      status: "completed",
+      exit_code: 0,
+      outcomes: { metrics: { processed_records: processed } },
+    }),
+  });
+} catch {
+  // Monitoring must never fail the job.
+}
+```
+
+Any runtime that can make an HTTP request can send the same receipt: system cron, Node, Python, Sidekiq and GitHub Actions each have a copy-paste recipe in the [check-in recipes](https://docs.crontinel.com/check-in/recipes/). Use the app ingest key in the job, never an MCP key. Name the job in the dashboard, or keep its `command` stable, so Crontinel can tell which job a receipt belongs to.
+
+## Test it before you trust it
+
+A monitor you have never seen fire is a guess. Run the zero-then-recovery check:
+
+1. Send a receipt with `processed_records: 0` and confirm the outcome fails and an incident opens.
+2. Send a second receipt with `processed_records: 1` and a new `request_key`, and confirm the incident resolves.
+
+If both happen, the check works end to end.
+
+## Where this fits with the monitors you already have
+
+An outcome check does not replace a dead-man switch. It answers a different question. A heartbeat tells you the job did not run. An outcome check tells you it ran and did nothing. If you already use a heartbeat tool, the [Healthchecks.io comparison](/vs/crontinel-vs-healthchecks-io/) explains how the two approaches differ, and the [silent failure checklist](/blog/detect-silent-laravel-cron-failures/) covers the other ways a scheduler fails without an error.
+
+For a worked example on another runtime, see how a [Sidekiq scheduled job](/use-cases/monitor-sidekiq-scheduled-jobs/) reports a run that finished with no work.
+
+## FAQ
+
+### Why does a cron job exit 0 when it did no work?
+Exit 0 only means the process did not crash. A job that finds an empty source, gets an empty API response or matches no rows after a query change often treats "nothing to do" as success and exits cleanly.
+
+### Can a heartbeat or dead-man switch catch this?
+No. A heartbeat fires when a ping is missing. A job that ran, did nothing and then checked in still sends its ping, so the monitor stays green.
+
+### Do I need Laravel to monitor job outcomes?
+No. Any runtime that can send an HTTP request can send the receipt, including curl, Node, Python, Sidekiq and GitHub Actions. The Laravel package is an optional integration that attaches the receipt from the scheduler and adds queue depth and Horizon state.
+
+### What if my job does not count its records?
+Leave `outcomes` out of the receipt. Do not send an invented count. You still get the status and exit code, and you can add a real count once the job measures one.
+
+### Should the monitoring call be able to fail my job?
+No. Wrap it so that a failed receipt never changes the job's exit code, for example `|| true` in shell or a `try`/`catch` in code.
+
+### How do I confirm the alert works?
+Send `processed_records: 0` and check that the outcome fails, then send `processed_records: 1` with a new `request_key` and check that it recovers.
