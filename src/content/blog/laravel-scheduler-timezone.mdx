@@ -68,9 +68,45 @@ Even when every layer above agrees, timezone scheduling has one more failure mod
 Concretely, twice a year, tasks scheduled against a DST-observing timezone hit one of two problems:
 
 - **Spring forward:** the clock jumps from 1:59am directly to 3:00am. A task scheduled at `dailyAt('02:30')` never sees that instant occur at all that day. It simply doesn't run.
-- **Fall back:** the clock repeats the 1:00am-2:00am hour. A task scheduled inside that hour can have its trigger window evaluated twice, and depending on how the scheduler and any overlap protection are configured, it can fire twice in one calendar day.
+- **Fall back:** the clock repeats the 1:00am-2:00am hour. A task scheduled inside that hour can have its trigger window evaluated twice, so it can fire twice in one calendar day. `->withoutOverlapping()` only blocks the second run if the first one is still running.
 
 This is exactly why Laravel recommends UTC for scheduling wherever the task's timing doesn't need to track a specific region's local business hours. A payroll job that has to run at "9am Eastern for Eastern Time employees" genuinely needs a timezone. A nightly cleanup job that just needs to run once every 24 hours doesn't, and scheduling it in UTC sidesteps the DST skip/repeat problem entirely.
+
+## Running one task in several timezones
+
+To run a task at the same local time in several regions, give each region its own schedule entry:
+
+```php
+Schedule::command('reports:daily --region=us-east')
+    ->timezone('America/New_York')
+    ->dailyAt('08:00');
+
+Schedule::command('reports:daily --region=europe')
+    ->timezone('Europe/London')
+    ->dailyAt('08:00');
+```
+
+Use named timezones rather than UTC offsets. `Asia/Kolkata` or `America/New_York` follow that region's daylight saving rules, while an offset such as `-05:00` stays the same all year and drifts by an hour from New York local time for part of it.
+
+## Commands for debugging a wrong run time
+
+Compare what each layer reports:
+
+```bash
+# Server system timezone
+timedatectl
+
+# PHP's default timezone on the command line
+php -r "echo date_default_timezone_get();"
+
+# Laravel app timezone
+php artisan tinker --execute="echo config('app.timezone');"
+
+# The current moment in two timezones
+php artisan tinker --execute="echo now()->format('H:i T') . ' | ' . now()->timezone('America/New_York')->format('H:i T');"
+```
+
+If you change the server's timezone, restart the cron service (`sudo systemctl restart cron`, or `crond` on some distributions) so it picks up the new setting.
 
 ## How Crontinel detects late or missed runs regardless of the cause
 
@@ -84,8 +120,6 @@ php artisan crontinel:install
 ```
 
 Crontinel hooks into Laravel's `ScheduledTaskStarting` and `ScheduledTaskFinished` events and records when each scheduled command actually executes, independent of what timezone your app or server thinks it's in. You set the expected interval for a task once; if the run doesn't land inside that window, whether it's late by an hour because of a DST shift, silent because a `CRON_TZ` mismatch pushed it a day off, or firing at 2am instead of 9am because `app.timezone` and the server clock disagree, Crontinel flags it as missed or late. It doesn't need to know why the timing drifted. It only needs to know the run didn't happen when it should have, which is exactly the signal a timezone misconfiguration otherwise hides.
-
-For a deeper technical walkthrough of the scheduler's internal `isDue()` timezone evaluation and more DST examples, see [Laravel Cron Timezone Issues](/blog/laravel-cron-timezone-issues/).
 
 ## Fix checklist
 
