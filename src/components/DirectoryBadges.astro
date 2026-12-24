@@ -3,6 +3,11 @@
     <div class="directory-slider-track">
       {[0, 1].map(copy => (
         <div class="directory-slider-group" aria-hidden={copy === 1 ? 'true' : undefined}>
+        {copy === 0 && (
+          <a class="hypestar-badge hypestar-badge--auto" data-hypestar-theme="auto" href="https://hypestar.org/?utm_source=supporter_badge&utm_medium=referral&utm_campaign=hype_star_badge" target="_blank" rel="noopener nofollow">
+  <img class="hypestar-badge__image" src="https://hypestar.org/badges/support-hype-star-auto-v2.svg" alt="Verified" width="140" height="24" loading="lazy" decoding="async">
+</a>
+        )}
   <a href="https://launchigniter.com/product/crontinel?ref=badge-crontinel" target="_blank" rel="noopener noreferrer">
     <img loading="lazy" decoding="async" src="https://launchigniter.com/api/badge/crontinel?theme=light" alt="Featured on LaunchIgniter" width="212" height="55" />
   </a>
@@ -740,7 +745,7 @@
     height: 48px;
     white-space: nowrap;
   }
-  .directory-slider-group > a > img:only-child {
+  .directory-slider-group > a:not(.hypestar-badge) > img:only-child {
     display: block;
     height: 48px !important;
     width: auto !important;
